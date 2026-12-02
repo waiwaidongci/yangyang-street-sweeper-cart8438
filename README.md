@@ -48,6 +48,20 @@ curl --fail http://127.0.0.1:18278/api/auth/login \
 按 `reserve_bay` 返回分组数量和复核数，可把 `group_totals` 中的键传给 `group` 取得组内分页。
 响应包含原始观测批次 SHA-256，便于下游追踪。
 
+## 新旧模型双版试跑与停发
+
+两版刷盘寿命模型均通过审核后，按同一路段各试一班；只有两班都回填实测寿命才成对，按路段维修代价（`service_cost`）加权比较两版“换盘窗口超出实测里程”的部分（`max(replacement_window_km - measured_km, 0)`）。新版加权超估严格更大时触发停发：已发未开扫的班单原地换回旧版，已开扫的照原单跑完；撤单/换单与开扫并发时以先入账的条件更新为准。实测按开扫时实际使用的模型（`started_version_id`）归组；换发班次置为非试跑，不补试跑配对；停发重试幂等，回读原单、现用单与触发停发的实测。
+
+接口（详情见 `/api/workflow` 的 `dual_version_trials`）：
+
+1. 审核通过的运行注册为模型版本：`POST /api/model-versions` `{name, run_id}`（analyst）。
+2. 发放试跑/普通班单：`POST /api/trial-shifts` `{segment_id, version_id, window_km?, service_cost?, trial?}`；窗口与代价缺省时取自该版本已发布产物中同 `id` 路段的记录。
+3. 开扫、回填实测、撤单：`POST /api/trial-shifts/{id}/start`、`/measure` `{measured_km}`、`/cancel`（analyst/reviewer）。
+4. 停发评估与换单：`POST /api/model-versions/{candidate_id}/stop-issue` `{baseline_version_id?}`（缺省取上一注册版本）。已停发版本重复调用返回冻结报告与按班次回读（`replayed: true`），不再换单。
+5. 查询：`GET /api/model-versions`、`GET /api/model-versions/{id}`、`GET /api/trial-shifts?segment_id=`、`GET /api/trial-shifts/{id}`。
+
+持久化见 `backend/migrations/003_dual_version_trials.sql`，配对与加权判定在 `backend/src/domain/trials.py`，场景校验脚本覆盖成对、加权、停发范围、并发先入账、幂等重试与配对排除；纯规则单测见 `backend/tests/test_trial_rules.py`（`cd backend && python -m pytest tests/ -q`）。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。

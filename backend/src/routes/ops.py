@@ -30,6 +30,25 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "dual_version_trials": {
+            "versions": "/api/model-versions",
+            "register_version": "POST /api/model-versions {name, run_id} (run must be approved)",
+            "issue_order": "POST /api/trial-shifts {segment_id, version_id, window_km?, service_cost?, trial?}",
+            "start": "POST /api/trial-shifts/{id}/start",
+            "measure": "POST /api/trial-shifts/{id}/measure {measured_km}",
+            "cancel": "POST /api/trial-shifts/{id}/cancel",
+            "stop_issue": "POST /api/model-versions/{id}/stop-issue {baseline_version_id?}",
+            "rules": [
+                "A segment pairs only when both versions have completed trial measurements.",
+                "Overshoot is max(replacement_window_km - measured_km, 0), weighted by segment service_cost.",
+                "Stop-issue fires only when the candidate (new) weighted overshoot is strictly greater.",
+                "Only issued, not-started candidate orders are switched back to the baseline; started orders finish on their original model.",
+                "Start vs cancel/switch is resolved by the first committed conditional update.",
+                "Measurements are grouped by started_version_id (the model used at scan start).",
+                "Switched orders become non-trial and never backfill a trial pairing.",
+                "Repeated stop-issue returns the frozen report and read-back without switching again.",
+            ],
+        },
     }
 
 
